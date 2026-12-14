@@ -23,8 +23,8 @@ button.sec{background:var(--card);color:var(--text);border:1px solid var(--line)
 .panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-top:14px;text-align:center}
 .panel[hidden]{display:none}
 input[type=text]{width:100%;font:inherit;font-size:22px;text-align:center;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin:10px 0}
-#qrbox{background:#fff;padding:14px;border-radius:14px;display:inline-block;margin:10px 0}
-#qrbox svg{display:block;width:240px;height:240px;max-width:100%}
+#qrbox{background:#fff;padding:32px;border-radius:14px;display:inline-block;margin:10px 0}
+#qrbox svg{display:block;width:260px;height:260px;max-width:100%}
 video{width:100%;border-radius:14px;background:#000;max-height:60vh}
 .msg{min-height:22px;margin-top:10px;font-size:15px}
 .msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
@@ -73,6 +73,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script>window.addEventListener("load",function(){if(!window.jsQR){var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";document.head.appendChild(s);}});</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 (function(){
@@ -119,7 +120,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     mem.balance-=n;
     mem.used.push(id); // свой же код на этом устройстве использовать нельзя
     save(); render();
-    var qr=qrcode(0,'M'); qr.addData(PREFIX+':'+id+':'+n); qr.make();
+    var qr=qrcode(0,'L'); qr.addData(PREFIX+':'+id+':'+n); qr.make();
     $('qrbox').innerHTML=qr.createSvgTag({cellSize:6,margin:0,scalable:true});
     $('resAmount').textContent=n.toLocaleString('ru-RU');
     $('genForm').hidden=true; $('genResult').hidden=false; say('genMsg','');
@@ -138,7 +139,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
       video.hidden=true; say('scanMsg','Камера недоступна — выберите фото с кодом','err'); return;
     }
     navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}).then(function(s){
-      stream=s; video.hidden=false; video.srcObject=s; video.play(); scanning=true; requestAnimationFrame(tick);
+      stream=s; video.hidden=false; video.setAttribute('playsinline','');video.muted=true; video.srcObject=s; var pr=video.play(); if(pr&&pr.catch)pr.catch(function(){}); scanning=true; say('scanMsg','Ищу QR-код…'); requestAnimationFrame(tick);
     }).catch(function(){
       video.hidden=true; say('scanMsg','Нет доступа к камере — выберите фото с кодом','err');
     });
@@ -147,16 +148,36 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     scanning=false;
     if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
   }
+  var frame=0, detector=null;
+  try{ if('BarcodeDetector' in window) detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){detector=null;}
+  function decode(w){
+    var k=Math.min(1,w/video.videoWidth);
+    canvas.width=Math.round(video.videoWidth*k); canvas.height=Math.round(video.videoHeight*k);
+    ctx.drawImage(video,0,0,canvas.width,canvas.height);
+    var img=ctx.getImageData(0,0,canvas.width,canvas.height);
+    var c=jsQR(img.data,img.width,img.height,{inversionAttempts:'attemptBoth'});
+    return c&&c.data;
+  }
+  function next(){ if(scanning) requestAnimationFrame(tick); }
   function tick(){
     if(!scanning)return;
-    if(video.readyState===video.HAVE_ENOUGH_DATA&&video.videoWidth){
-      canvas.width=video.videoWidth; canvas.height=video.videoHeight;
-      ctx.drawImage(video,0,0,canvas.width,canvas.height);
-      var img=ctx.getImageData(0,0,canvas.width,canvas.height);
-      var code=window.jsQR&&jsQR(img.data,img.width,img.height,{inversionAttempts:'dontInvert'});
-      if(code&&code.data){ if(handle(code.data)){return;} }
+    if(video.readyState>=2&&video.videoWidth){
+      frame++;
+      if(detector){
+        detector.detect(video).then(function(r){
+          if(r&&r.length&&handle(r[0].rawValue))return;
+          next();
+        }).catch(function(){detector=null;next();});
+        return;
+      }
+      if(window.jsQR){
+        var t=decode(frame%2?1280:720);
+        if(t&&handle(t))return;
+      }else if(frame===60){
+        say('scanMsg','Сканер не загрузился. Обновите страницу или выберите фото с кодом','err');
+      }
     }
-    requestAnimationFrame(tick);
+    next();
   }
   var lastBad=0;
   // true — код принят, сканирование остановлено
@@ -185,7 +206,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
       canvas.width=im.naturalWidth; canvas.height=im.naturalHeight;
       ctx.drawImage(im,0,0);
       var d=ctx.getImageData(0,0,canvas.width,canvas.height);
-      var code=window.jsQR&&jsQR(d.data,d.width,d.height);
+      var code=window.jsQR&&jsQR(d.data,d.width,d.height,{inversionAttempts:'attemptBoth'});
       URL.revokeObjectURL(url);
       if(!code){say('scanMsg','QR-код на фото не найден','err');return;}
       if(handle(code.data)){video.hidden=true;}
