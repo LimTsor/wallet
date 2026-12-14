@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>QR-монеты</title>
+<meta name="claude:search" content="Приложение с игрушечной валютой: показывает баланс, создаёт одноразовые QR-коды на целую сумму и сканирует чужие коды, чтобы получить монеты. Баланс хранится на устройстве. Похоже на QR-кошелёк или игровой банк.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--text:#1d1d1b;--muted:#6b6a66;--accent:#d98a00;--accent-text:#fff;--line:#e3e1da;--ok:#1a7f4b;--err:#c0392b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#232321;--text:#f0efea;--muted:#a09f99;--accent:#f0a830;--accent-text:#1b1400;--line:#37362f;--ok:#4cc38a;--err:#ff7b6b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171716;--card:#232321;--text:#f0efea;--muted:#a09f99;--accent:#f0a830;--accent-text:#1b1400;--line:#37362f;--ok:#4cc38a;--err:#ff7b6b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+main{max-width:460px;margin:0 auto;padding:20px 16px 40px}
+.balance{text-align:center;padding:28px 16px;background:var(--card);border:1px solid var(--line);border-radius:20px}
+.balance small{color:var(--muted);font-size:14px}
+.balance b{display:block;font-size:56px;line-height:1.1;margin-top:6px;color:var(--accent)}
+.row{display:flex;gap:10px;margin:16px 0}
+button{font:inherit;border:0;border-radius:14px;padding:14px 16px;cursor:pointer;background:var(--accent);color:var(--accent-text);font-weight:600;flex:1}
+button.sec{background:var(--card);color:var(--text);border:1px solid var(--line)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-top:14px;text-align:center}
+.panel[hidden]{display:none}
+input[type=text]{width:100%;font:inherit;font-size:22px;text-align:center;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin:10px 0}
+#qrbox{background:#fff;padding:14px;border-radius:14px;display:inline-block;margin:10px 0}
+#qrbox svg{display:block;width:240px;height:240px;max-width:100%}
+video{width:100%;border-radius:14px;background:#000;max-height:60vh}
+.msg{min-height:22px;margin-top:10px;font-size:15px}
+.msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
+.hint{color:var(--muted);font-size:13px;margin:6px 0}
+details{margin-top:24px;color:var(--muted);font-size:13px;text-align:center}
+details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <div class="balance"><small>Ваш баланс</small><b id="bal">0</b></div>
+
+  <div class="row">
+    <button id="btnGen">Создать QR</button>
+    <button id="btnScan" class="sec">Сканировать</button>
+  </div>
+
+  <section class="panel" id="genPanel" hidden>
+    <div id="genForm">
+      <div>Сумма (целое число)</div>
+      <input type="text" id="amount" inputmode="numeric" autocomplete="off" placeholder="0">
+      <button id="btnMake">Снять с баланса и создать код</button>
+    </div>
+    <div id="genResult" hidden>
+      <div>Код на <b id="resAmount"></b> — сработает один раз</div>
+      <div id="qrbox"></div>
+      <button id="btnDone" class="sec">Готово</button>
+    </div>
+    <div class="msg" id="genMsg"></div>
+  </section>
+
+  <section class="panel" id="scanPanel" hidden>
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas" hidden></canvas>
+    <div class="hint">Наведите камеру на QR-код</div>
+    <label><button class="sec" type="button" id="btnFile">Выбрать фото с кодом</button>
+      <input type="file" id="file" accept="image/*" hidden></label>
+    <div class="msg" id="scanMsg"></div>
+  </section>
+
+  <details>
+    <summary>Тестовые монеты</summary>
+    Баланс начинается с 0, поэтому для проверки можно начислить себе монеты.
+    <br><button class="sec" id="btnTest">+100 для теста</button>
+  </details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+(function(){
+  var KEY_BAL='qrcoins:balance', KEY_USED='qrcoins:used', PREFIX='TOY1';
+  var mem={balance:0,used:[]};
+
+  function load(){
+    try{
+      var b=localStorage.getItem(KEY_BAL), u=localStorage.getItem(KEY_USED);
+      mem.balance=b?parseInt(b,10)||0:0;
+      mem.used=u?JSON.parse(u):[];
+    }catch(e){}
+  }
+  function save(){
+    try{
+      localStorage.setItem(KEY_BAL,String(mem.balance));
+      localStorage.setItem(KEY_USED,JSON.stringify(mem.used.slice(-5000)));
+    }catch(e){}
+  }
+  function render(){ document.getElementById('bal').textContent=mem.balance.toLocaleString('ru-RU'); }
+  function $(id){return document.getElementById(id);}
+  function say(id,text,cls){var el=$(id);el.textContent=text;el.className='msg '+(cls||'');}
+
+  function rid(){
+    var a=new Uint8Array(12);
+    (window.crypto||{getRandomValues:function(x){for(var i=0;i<x.length;i++)x[i]=Math.random()*256;}}).getRandomValues(a);
+    return Array.prototype.map.call(a,function(x){return ('0'+x.toString(16)).slice(-2);}).join('');
+  }
+
+  // ---------- Генерация ----------
+  function openGen(){
+    stopScan(); $('scanPanel').hidden=true;
+    $('genPanel').hidden=false; $('genForm').hidden=false; $('genResult').hidden=true;
+    $('amount').value=''; say('genMsg','');
+    setTimeout(function(){$('amount').focus();},50);
+  }
+  function makeCode(){
+    var raw=$('amount').value.trim();
+    if(!/^\d+$/.test(raw)){say('genMsg','Введите целое число без дробной части','err');return;}
+    var n=parseInt(raw,10);
+    if(n<=0){say('genMsg','Сумма должна быть больше нуля','err');return;}
+    if(n>mem.balance){say('genMsg','Недостаточно средств','err');return;}
+    var id=rid();
+    mem.balance-=n;
+    mem.used.push(id); // свой же код на этом устройстве использовать нельзя
+    save(); render();
+    var qr=qrcode(0,'M'); qr.addData(PREFIX+':'+id+':'+n); qr.make();
+    $('qrbox').innerHTML=qr.createSvgTag({cellSize:6,margin:0,scalable:true});
+    $('resAmount').textContent=n.toLocaleString('ru-RU');
+    $('genForm').hidden=true; $('genResult').hidden=false; say('genMsg','');
+  }
+
+  // ---------- Сканирование ----------
+  var stream=null, scanning=false;
+  var video=$('video'), canvas=$('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true});
+
+  function openScan(){
+    $('genPanel').hidden=true; $('scanPanel').hidden=false; say('scanMsg','');
+    startScan();
+  }
+  function startScan(){
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      video.hidden=true; say('scanMsg','Камера недоступна — выберите фото с кодом','err'); return;
+    }
+    navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}).then(function(s){
+      stream=s; video.hidden=false; video.srcObject=s; video.play(); scanning=true; requestAnimationFrame(tick);
+    }).catch(function(){
+      video.hidden=true; say('scanMsg','Нет доступа к камере — выберите фото с кодом','err');
+    });
+  }
+  function stopScan(){
+    scanning=false;
+    if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+  }
+  function tick(){
+    if(!scanning)return;
+    if(video.readyState===video.HAVE_ENOUGH_DATA&&video.videoWidth){
+      canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      var img=ctx.getImageData(0,0,canvas.width,canvas.height);
+      var code=window.jsQR&&jsQR(img.data,img.width,img.height,{inversionAttempts:'dontInvert'});
+      if(code&&code.data){ if(handle(code.data)){return;} }
+    }
+    requestAnimationFrame(tick);
+  }
+  var lastBad=0;
+  // true — код принят, сканирование остановлено
+  function handle(text){
+    var p=String(text).split(':');
+    var now=Date.now();
+    if(p.length!==3||p[0]!==PREFIX||!/^[0-9a-f]{24}$/.test(p[1])||!/^\d+$/.test(p[2])){
+      if(now-lastBad>1500){say('scanMsg','Это не код приложения','err');lastBad=now;}
+      return false;
+    }
+    var amount=parseInt(p[2],10);
+    if(amount<=0)return false;
+    if(mem.used.indexOf(p[1])!==-1){
+      if(now-lastBad>1500){say('scanMsg','Этот код уже использован','err');lastBad=now;}
+      return false;
+    }
+    mem.used.push(p[1]); mem.balance+=amount; save(); render();
+    stopScan();
+    say('scanMsg','Получено +'+amount.toLocaleString('ru-RU')+' монет','ok');
+    return true;
+  }
+  function scanFile(f){
+    if(!f)return;
+    var url=URL.createObjectURL(f), im=new Image();
+    im.onload=function(){
+      canvas.width=im.naturalWidth; canvas.height=im.naturalHeight;
+      ctx.drawImage(im,0,0);
+      var d=ctx.getImageData(0,0,canvas.width,canvas.height);
+      var code=window.jsQR&&jsQR(d.data,d.width,d.height);
+      URL.revokeObjectURL(url);
+      if(!code){say('scanMsg','QR-код на фото не найден','err');return;}
+      if(handle(code.data)){video.hidden=true;}
+    };
+    im.src=url;
+  }
+
+  // ---------- События ----------
+  $('btnGen').onclick=openGen;
+  $('btnScan').onclick=openScan;
+  $('btnMake').onclick=makeCode;
+  $('amount').addEventListener('keydown',function(e){if(e.key==='Enter')makeCode();});
+  $('amount').addEventListener('input',function(){this.value=this.value.replace(/\D/g,'');});
+  $('btnDone').onclick=function(){$('genPanel').hidden=true;$('qrbox').innerHTML='';};
+  $('btnFile').onclick=function(){$('file').click();};
+  $('file').onchange=function(){scanFile(this.files[0]);this.value='';};
+  $('btnTest').onclick=function(){mem.balance+=100;save();render();};
+
+  load(); render();
+})();
+</script>
+</body>
+</html>
