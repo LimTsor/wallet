@@ -31,15 +31,29 @@ video{width:100%;border-radius:14px;background:#000;max-height:60vh}
 .hint{color:var(--muted);font-size:13px;margin:6px 0}
 details{margin-top:24px;color:var(--muted);font-size:13px;text-align:center}
 details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
+.top{display:flex;justify-content:flex-end;margin-bottom:10px}
+.top button{flex:none;padding:8px 16px;font-size:14px}
+#shade{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15;opacity:0;pointer-events:none;transition:opacity .25s}
+#shade.open{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(340px,88vw);background:var(--card);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .25s;z-index:20;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(16px + env(safe-area-inset-bottom,0px));overflow-y:auto}
+#drawer.open{transform:none}
+.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:18px}
+.dh button{flex:none;padding:6px 12px;font-size:14px}
+.hi{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+.hi small{display:block;color:var(--muted);margin-top:2px}
+.plus{color:var(--ok);font-weight:700;white-space:nowrap}
+.minus{color:var(--err);font-weight:700;white-space:nowrap}
+.empty{color:var(--muted);text-align:center;margin-top:30px}
 </style>
 </head>
 <body>
 <main>
+  <div class="top"><button class="sec" id="btnHist">История</button></div>
   <div class="balance"><small>Ваш баланс</small><b id="bal">0</b></div>
 
   <div class="row">
-    <button id="btnGen">Создать QR</button>
-    <button id="btnScan" class="sec">Сканировать</button>
+    <button id="btnGen">Оплатить</button>
+    <button id="btnScan" class="sec">Отсканировать</button>
   </div>
 
   <section class="panel" id="genPanel" hidden>
@@ -72,26 +86,57 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
   </details>
 </main>
 
+<div id="shade"></div>
+<aside id="drawer" aria-hidden="true">
+  <div class="dh"><b>История</b><button class="sec" id="btnClose">Закрыть</button></div>
+  <div id="histList"></div>
+</aside>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 <script>window.addEventListener("load",function(){if(!window.jsQR){var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";document.head.appendChild(s);}});</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 (function(){
-  var KEY_BAL='qrcoins:balance', KEY_USED='qrcoins:used', PREFIX='TOY1';
-  var mem={balance:0,used:[]};
+  var KEY_BAL='qrcoins:balance', KEY_USED='qrcoins:used', KEY_HIST='qrcoins:history', PREFIX='TOY1';
+  var mem={balance:0,used:[],hist:[]};
 
   function load(){
     try{
       var b=localStorage.getItem(KEY_BAL), u=localStorage.getItem(KEY_USED);
       mem.balance=b?parseInt(b,10)||0:0;
       mem.used=u?JSON.parse(u):[];
+      var h=localStorage.getItem(KEY_HIST); mem.hist=h?JSON.parse(h):[];
     }catch(e){}
   }
   function save(){
     try{
       localStorage.setItem(KEY_BAL,String(mem.balance));
       localStorage.setItem(KEY_USED,JSON.stringify(mem.used.slice(-5000)));
+      localStorage.setItem(KEY_HIST,JSON.stringify(mem.hist.slice(0,300)));
     }catch(e){}
+  }
+  function addHist(amount,label){ mem.hist.unshift({t:Date.now(),a:amount,l:label}); renderHist(); }
+  function renderHist(){
+    var box=document.getElementById('histList'); if(!box)return;
+    box.textContent='';
+    if(!mem.hist.length){var e=document.createElement('div');e.className='empty';e.textContent='Операций пока нет';box.appendChild(e);return;}
+    mem.hist.forEach(function(h){
+      var row=document.createElement('div');row.className='hi';
+      var left=document.createElement('div');
+      left.appendChild(document.createTextNode(h.l));
+      var sm=document.createElement('small');
+      sm.textContent=new Date(h.t).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      left.appendChild(sm);
+      var amt=document.createElement('div');
+      amt.className=h.a>0?'plus':'minus';
+      amt.textContent=(h.a>0?'+':'−')+Math.abs(h.a).toLocaleString('ru-RU');
+      row.appendChild(left);row.appendChild(amt);box.appendChild(row);
+    });
+  }
+  function toggleHist(open){
+    document.getElementById('drawer').classList.toggle('open',open);
+    document.getElementById('shade').classList.toggle('open',open);
+    document.getElementById('drawer').setAttribute('aria-hidden',open?'false':'true');
   }
   function render(){ document.getElementById('bal').textContent=mem.balance.toLocaleString('ru-RU'); }
   function $(id){return document.getElementById(id);}
@@ -120,6 +165,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     mem.balance-=n;
     mem.used.push(id); // свой же код на этом устройстве использовать нельзя
     save(); render();
+    addHist(-n,'Оплата: создан QR-код'); save();
     var qr=qrcode(0,'L'); qr.addData(PREFIX+':'+id+':'+n); qr.make();
     $('qrbox').innerHTML=qr.createSvgTag({cellSize:6,margin:0,scalable:true});
     $('resAmount').textContent=n.toLocaleString('ru-RU');
@@ -194,7 +240,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
       if(now-lastBad>1500){say('scanMsg','Этот код уже использован','err');lastBad=now;}
       return false;
     }
-    mem.used.push(p[1]); mem.balance+=amount; save(); render();
+    mem.used.push(p[1]); mem.balance+=amount; addHist(amount,'Получено по QR-коду'); save(); render();
     stopScan();
     say('scanMsg','Получено +'+amount.toLocaleString('ru-RU')+' монет','ok');
     return true;
@@ -223,7 +269,10 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
   $('btnDone').onclick=function(){$('genPanel').hidden=true;$('qrbox').innerHTML='';};
   $('btnFile').onclick=function(){$('file').click();};
   $('file').onchange=function(){scanFile(this.files[0]);this.value='';};
-  $('btnTest').onclick=function(){mem.balance+=100;save();render();};
+  $('btnTest').onclick=function(){mem.balance+=100;addHist(100,'Тестовые монеты');save();render();};
+  $('btnHist').onclick=function(){renderHist();toggleHist(true);};
+  $('btnClose').onclick=function(){toggleHist(false);};
+  $('shade').onclick=function(){toggleHist(false);};
 
   load(); render();
 })();
