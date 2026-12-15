@@ -2,8 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>QR-монеты</title>
-<meta name="claude:search" content="Приложение с игрушечной валютой: показывает баланс, создаёт одноразовые QR-коды на целую сумму и сканирует чужие коды, чтобы получить монеты. Баланс хранится на устройстве. Похоже на QR-кошелёк или игровой банк.">
+<title>QR-циты</title>
+<meta name="claude:search" content="Приложение с игрушечной валютой: показывает баланс, создаёт одноразовые QR-коды на целую сумму и сканирует чужие коды, чтобы получить циты (Џ). Баланс хранится на устройстве. Похоже на QR-кошелёк или игровой банк.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--text:#1d1d1b;--muted:#6b6a66;--accent:#d98a00;--accent-text:#fff;--line:#e3e1da;--ok:#1a7f4b;--err:#c0392b;
@@ -29,9 +29,14 @@ video{width:100%;border-radius:14px;background:#000;max-height:60vh}
 .msg{min-height:22px;margin-top:10px;font-size:15px}
 .msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
 .hint{color:var(--muted);font-size:13px;margin:6px 0}
-details{margin-top:24px;color:var(--muted);font-size:13px;text-align:center}
-details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
-.top{display:flex;justify-content:flex-end;margin-bottom:10px}
+.warn{margin:0 0 14px;padding:14px 16px;text-align:left;border:1.5px solid var(--err);border-radius:16px;background:color-mix(in srgb,var(--err) 10%,var(--card))}
+.warn[hidden]{display:none}
+.wt{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--err)}
+.wi{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--err);color:#fff;font-size:15px;font-weight:700}
+.wd{margin-top:8px;font-size:14px;color:var(--text)}
+.warn .row{margin:12px 0 0}
+button.danger{background:var(--err);color:#fff}
+.top{display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px}
 .top button{flex:none;padding:8px 16px;font-size:14px}
 #shade{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15;opacity:0;pointer-events:none;transition:opacity .25s}
 #shade.open{opacity:1;pointer-events:auto}
@@ -48,7 +53,12 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
 </head>
 <body>
 <main>
-  <div class="top"><button class="sec" id="btnHist">История</button></div>
+  <div class="top"><button class="sec" id="btnReset">Сбросить</button><button class="sec" id="btnHist">История</button></div>
+  <div class="warn" id="resetAsk" hidden role="alertdialog" aria-label="Подтверждение сброса">
+    <div class="wt"><span class="wi" aria-hidden="true">!</span>Сбросить всё?</div>
+    <div class="wd">Баланс вернётся к 1000, а история будет очищена. Отменить это нельзя.</div>
+    <div class="row"><button class="sec" id="btnNo">Отмена</button><button class="danger" id="btnYes">Да, сбросить</button></div>
+  </div>
   <div class="balance"><small>Ваш баланс</small><b id="bal">0</b></div>
 
   <div class="row">
@@ -58,7 +68,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
 
   <section class="panel" id="genPanel" hidden>
     <div id="genForm">
-      <div>Сумма (целое число)</div>
+      <div>Сумма в Џ (целое число)</div>
       <input type="text" id="amount" inputmode="numeric" autocomplete="off" placeholder="0">
       <button id="btnMake">Снять с баланса и создать код</button>
     </div>
@@ -79,11 +89,6 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     <div class="msg" id="scanMsg"></div>
   </section>
 
-  <details>
-    <summary>Тестовые монеты</summary>
-    Баланс начинается с 0, поэтому для проверки можно начислить себе монеты.
-    <br><button class="sec" id="btnTest">+100 для теста</button>
-  </details>
 </main>
 
 <div id="shade"></div>
@@ -97,13 +102,14 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 (function(){
-  var KEY_BAL='qrcoins:balance', KEY_USED='qrcoins:used', KEY_HIST='qrcoins:history', PREFIX='TOY1';
-  var mem={balance:0,used:[],hist:[]};
+  var KEY_BAL='qrcoins:balance', KEY_USED='qrcoins:used', KEY_HIST='qrcoins:history', KEY_INF='qrcoins:infinite', PREFIX='TOY1', START=1000, INF_CODE='TOY1:INF:unlimited-coins-7f3a9c';
+  var mem={balance:START,used:[],hist:[],inf:false};
 
   function load(){
     try{
       var b=localStorage.getItem(KEY_BAL), u=localStorage.getItem(KEY_USED);
-      mem.balance=b?parseInt(b,10)||0:0;
+      mem.balance=b===null?START:(parseInt(b,10)||0);
+      mem.inf=localStorage.getItem(KEY_INF)==='1';
       mem.used=u?JSON.parse(u):[];
       var h=localStorage.getItem(KEY_HIST); mem.hist=h?JSON.parse(h):[];
     }catch(e){}
@@ -111,11 +117,12 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
   function save(){
     try{
       localStorage.setItem(KEY_BAL,String(mem.balance));
+      localStorage.setItem(KEY_INF,mem.inf?'1':'0');
       localStorage.setItem(KEY_USED,JSON.stringify(mem.used.slice(-5000)));
       localStorage.setItem(KEY_HIST,JSON.stringify(mem.hist.slice(0,300)));
     }catch(e){}
   }
-  function addHist(amount,label){ mem.hist.unshift({t:Date.now(),a:amount,l:label}); renderHist(); }
+  function addHist(amount,label,inf){ mem.hist.unshift({t:Date.now(),a:amount,l:label,i:inf?1:0}); renderHist(); }
   function renderHist(){
     var box=document.getElementById('histList'); if(!box)return;
     box.textContent='';
@@ -129,7 +136,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
       left.appendChild(sm);
       var amt=document.createElement('div');
       amt.className=h.a>0?'plus':'minus';
-      amt.textContent=(h.a>0?'+':'−')+Math.abs(h.a).toLocaleString('ru-RU');
+      if(h.i){amt.className='plus';amt.textContent='+∞ Џ';}else amt.textContent=(h.a>0?'+':'−')+Math.abs(h.a).toLocaleString('ru-RU')+' Џ';
       row.appendChild(left);row.appendChild(amt);box.appendChild(row);
     });
   }
@@ -138,7 +145,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     document.getElementById('shade').classList.toggle('open',open);
     document.getElementById('drawer').setAttribute('aria-hidden',open?'false':'true');
   }
-  function render(){ document.getElementById('bal').textContent=mem.balance.toLocaleString('ru-RU'); }
+  function render(){ document.getElementById('bal').textContent=(mem.inf?'∞':mem.balance.toLocaleString('ru-RU'))+' Џ'; }
   function $(id){return document.getElementById(id);}
   function say(id,text,cls){var el=$(id);el.textContent=text;el.className='msg '+(cls||'');}
 
@@ -160,15 +167,15 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     if(!/^\d+$/.test(raw)){say('genMsg','Введите целое число без дробной части','err');return;}
     var n=parseInt(raw,10);
     if(n<=0){say('genMsg','Сумма должна быть больше нуля','err');return;}
-    if(n>mem.balance){say('genMsg','Недостаточно средств','err');return;}
+    if(!mem.inf&&n>mem.balance){say('genMsg','Недостаточно средств','err');return;}
     var id=rid();
-    mem.balance-=n;
+    if(!mem.inf)mem.balance-=n;
     mem.used.push(id); // свой же код на этом устройстве использовать нельзя
     save(); render();
     addHist(-n,'Оплата: создан QR-код'); save();
     var qr=qrcode(0,'L'); qr.addData(PREFIX+':'+id+':'+n); qr.make();
     $('qrbox').innerHTML=qr.createSvgTag({cellSize:6,margin:0,scalable:true});
-    $('resAmount').textContent=n.toLocaleString('ru-RU');
+    $('resAmount').textContent=n.toLocaleString('ru-RU')+' Џ';
     $('genForm').hidden=true; $('genResult').hidden=false; say('genMsg','');
   }
 
@@ -187,7 +194,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}).then(function(s){
       stream=s; video.hidden=false; video.setAttribute('playsinline','');video.muted=true; video.srcObject=s; var pr=video.play(); if(pr&&pr.catch)pr.catch(function(){}); scanning=true; say('scanMsg','Ищу QR-код…'); requestAnimationFrame(tick);
     }).catch(function(){
-      video.hidden=true; say('scanMsg','Нет доступа к камере — выберите фото с кодом','err');
+      video.hidden=true;
     });
   }
   function stopScan(){
@@ -228,8 +235,14 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
   var lastBad=0;
   // true — код принят, сканирование остановлено
   function handle(text){
-    var p=String(text).split(':');
     var now=Date.now();
+    if(String(text).trim()===INF_CODE){
+      if(mem.inf){say('scanMsg','У вас уже бесконечный баланс','ok');}
+      else{mem.inf=true;addHist(0,'Бесконечные циты',true);save();render();say('scanMsg','Получены бесконечные циты ∞ Џ','ok');}
+      stopScan();
+      return true;
+    }
+    var p=String(text).split(':');
     if(p.length!==3||p[0]!==PREFIX||!/^[0-9a-f]{24}$/.test(p[1])||!/^\d+$/.test(p[2])){
       if(now-lastBad>1500){say('scanMsg','Это не код приложения','err');lastBad=now;}
       return false;
@@ -242,7 +255,7 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
     }
     mem.used.push(p[1]); mem.balance+=amount; addHist(amount,'Получено по QR-коду'); save(); render();
     stopScan();
-    say('scanMsg','Получено +'+amount.toLocaleString('ru-RU')+' монет','ok');
+    say('scanMsg','Получено +'+amount.toLocaleString('ru-RU')+' Џ','ok');
     return true;
   }
   function scanFile(f){
@@ -269,7 +282,14 @@ details button{flex:none;padding:8px 14px;margin-top:8px;font-size:13px}
   $('btnDone').onclick=function(){$('genPanel').hidden=true;$('qrbox').innerHTML='';};
   $('btnFile').onclick=function(){$('file').click();};
   $('file').onchange=function(){scanFile(this.files[0]);this.value='';};
-  $('btnTest').onclick=function(){mem.balance+=100;addHist(100,'Тестовые монеты');save();render();};
+  function resetAsk(open){$('resetAsk').hidden=!open;}
+  $('btnReset').onclick=function(){resetAsk(true);};
+  $('btnNo').onclick=function(){resetAsk(false);};
+  $('btnYes').onclick=function(){
+    mem.balance=START;mem.inf=false;mem.used=[];mem.hist=[];
+    stopScan();$('scanPanel').hidden=true;$('genPanel').hidden=true;$('qrbox').innerHTML='';
+    save();render();renderHist();toggleHist(false);resetAsk(false);
+  };
   $('btnHist').onclick=function(){renderHist();toggleHist(true);};
   $('btnClose').onclick=function(){toggleHist(false);};
   $('shade').onclick=function(){toggleHist(false);};
